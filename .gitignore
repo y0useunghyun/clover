@@ -1,0 +1,10 @@
+._*
+.DS_Store
+README.md
+card.html
+make.sh
+check.mjs
+img/*
+!img/a3.png
+!img/a4.png
+!img/a5.png

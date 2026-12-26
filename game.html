@@ -1,0 +1,192 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>네잎클로버 찾기</title>
+<style>
+* { margin: 0; box-sizing: border-box }
+html, body { height: 100%; overflow: hidden; background: #0a2410 }
+body { font: 17px/1.5 "Apple SD Gothic Neo", Pretendard, "Malgun Gothic", sans-serif; color: #111; word-break: keep-all }
+canvas { position: fixed; inset: 0; width: 100%; height: 100%; touch-action: manipulation; -webkit-tap-highlight-color: transparent }
+#count { position: fixed; left: 16px; top: 16px; background: #fff; padding: 6px 12px; font-variant-numeric: tabular-nums }
+section { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); background: #fff; padding: 24px; width: min(300px, calc(100% - 32px)) }
+section > * + * { margin-top: 14px }
+[hidden] { display: none }
+h1, h2 { font-size: inherit }
+.book { width: 150px; display: block; font-family: AppleMyungjo, "Noto Serif KR", Batang, serif }
+button { font: inherit; color: #fff; background: #12843f; border: 0; border-radius: 0; padding: 10px 18px; min-height: 44px; cursor: pointer }
+</style>
+</head>
+<body>
+<canvas id="field" aria-label="클로버 밭"></canvas>
+<p id="count" role="status" hidden></p>
+<section id="intro">
+  <h1>네잎클로버 찾기</h1>
+  <p>밭마다 하나씩, 모두 네 번 찾으면 끝나요.</p>
+  <button id="start">시작</button>
+</section>
+<section id="end" hidden>
+  <div id="book"></div>
+  <h2 id="result"></h2>
+  <p>『클로버』 장편소설<br>2027년 4월 출간</p>
+  <button id="again">다시 찾기</button>
+  <button id="copy">결과 복사</button>
+</section>
+<script type="module">
+import { random, layField, hit, drawGround, drawClover, bookFront } from './art.js'
+
+const SIZES = [96, 80, 66, 54]
+const HINT_AFTER = 25000
+const FOUND_PAUSE = 900
+const $ = id => document.getElementById(id)
+const canvas = $('field')
+const ctx = canvas.getContext('2d')
+const still = document.createElement('canvas')
+const calm = matchMedia('(prefers-reduced-motion: reduce)')
+
+let state = { mode: 'intro', round: 0, seed: 7, startedAt: 0, field: null, foundAt: 0, seconds: 0 }
+let hintTimer = 0
+let frame = 0
+
+const ratio = () => Math.min(devicePixelRatio || 1, 2)
+
+function paintStill() {
+  const r = ratio()
+  still.width = canvas.width
+  still.height = canvas.height
+  const s = still.getContext('2d')
+  s.scale(r, r)
+  drawGround(s, innerWidth, innerHeight)
+  state.field.clovers.forEach(c => drawClover(s, c, r))
+}
+
+function erase(gone) {
+  const r = ratio()
+  const half = gone.size * 0.8
+  const s = still.getContext('2d')
+  s.save()
+  s.beginPath()
+  s.rect(gone.x - half, gone.y - half, half * 2, half * 2)
+  s.clip()
+  drawGround(s, innerWidth, innerHeight)
+  state.field.clovers
+    .filter(c => Math.hypot(c.x - gone.x, c.y - gone.y) < gone.size * 2.2)
+    .forEach(c => drawClover(s, c, r))
+  s.restore()
+}
+
+function paint(sway = 0, grow = 1) {
+  const r = ratio()
+  ctx.setTransform(1, 0, 0, 1, 0, 0)
+  ctx.drawImage(still, 0, 0)
+  if (state.mode === 'intro') return
+  ctx.scale(r, r)
+  if (state.mode === 'found') {
+    ctx.fillStyle = 'rgb(0 20 6 / .6)'
+    ctx.fillRect(0, 0, innerWidth, innerHeight)
+  }
+  const t = state.field.target
+  drawClover(ctx, { ...t, size: t.size * grow }, r, sway)
+}
+
+function newField() {
+  cancelAnimationFrame(frame)
+  clearTimeout(hintTimer)
+  const r = ratio()
+  canvas.width = Math.round(innerWidth * r)
+  canvas.height = Math.round(innerHeight * r)
+  state = { ...state, field: layField(innerWidth, innerHeight, SIZES[state.round], random(state.seed)) }
+  paintStill()
+  paint()
+  if (state.mode === 'play') hintTimer = setTimeout(hint, HINT_AFTER)
+}
+
+function hint() {
+  const step = now => {
+    if (state.mode !== 'play') return
+    paint(Math.sin(now / 260) * (calm.matches ? 0.04 : 0.16))
+    frame = requestAnimationFrame(step)
+  }
+  frame = requestAnimationFrame(step)
+}
+
+function showCount() {
+  $('count').textContent = `${state.round + (state.mode === 'found' ? 1 : 0)} / ${SIZES.length}`
+}
+
+function begin() {
+  state = { ...state, mode: 'play', round: 0, seed: Date.now() % 1e9, startedAt: performance.now() }
+  $('intro').hidden = true
+  $('end').hidden = true
+  $('count').hidden = false
+  newField()
+  showCount()
+}
+
+function found() {
+  cancelAnimationFrame(frame)
+  clearTimeout(hintTimer)
+  const seconds = Math.round((performance.now() - state.startedAt) / 1000)
+  state = { ...state, mode: 'found', seconds }
+  paint(0, 1.8)
+  showCount()
+  setTimeout(next, FOUND_PAUSE)
+}
+
+function next() {
+  if (state.round + 1 === SIZES.length) return finish()
+  state = { ...state, mode: 'play', round: state.round + 1, seed: state.seed + 1 }
+  newField()
+  showCount()
+}
+
+function finish() {
+  state = { ...state, mode: 'end' }
+  $('count').hidden = true
+  $('result').textContent = `네잎클로버 네 개를 ${state.seconds}초에 찾았어요`
+  $('copy').textContent = '결과 복사'
+  $('end').hidden = false
+}
+
+canvas.addEventListener('pointerdown', e => {
+  if (state.mode !== 'play') return
+  const picked = hit(state.field, e.clientX, e.clientY)
+  if (!picked) return
+  if (picked === state.field.target) return found()
+  state = { ...state, field: { ...state.field, clovers: state.field.clovers.filter(c => c !== picked) } }
+  erase(picked)
+  paint()
+})
+
+$('start').addEventListener('click', begin)
+$('again').addEventListener('click', begin)
+$('copy').addEventListener('click', async () => {
+  try {
+    await navigator.clipboard.writeText(`${$('result').textContent} 『클로버』`)
+    $('copy').textContent = '복사됨'
+  } catch {
+    $('copy').textContent = '복사가 안 돼요'
+  }
+})
+
+let resizeTimer = 0
+let width = innerWidth
+let height = innerHeight
+addEventListener('resize', () => {
+  clearTimeout(resizeTimer)
+  resizeTimer = setTimeout(() => {
+    const barOnly = innerWidth === width && Math.abs(innerHeight - height) < 120
+    if (barOnly && innerHeight <= height) return
+    width = innerWidth
+    height = innerHeight
+    if (state.mode === 'found') return
+    newField()
+  }, 150)
+})
+
+$('book').innerHTML = bookFront()
+newField()
+</script>
+</body>
+</html>
